@@ -1357,6 +1357,10 @@ function toggleTheme() {
 // ══════════════════════════════════════
 let currentPlan = ls('ptc_plan_' + iDag(), null);
 
+function vekkeServer() {
+  fetch(BACKEND + '/helse', { method: 'GET' }).catch(() => {});
+}
+
 async function hentPlan() {
   if (currentPlan) {
     visPlan(currentPlan);
@@ -1366,7 +1370,7 @@ async function hentPlan() {
   if (cached) { currentPlan = cached; visPlan(currentPlan); return; }
 
   const loading = document.getElementById('plan-loading');
-  if (loading) loading.innerHTML = '<div style="color:var(--fg-muted);font-size:13px;text-align:center;padding:16px">Lager plan med AI... ⏳</div>';
+  if (loading) loading.innerHTML = '<div style="color:var(--fg-muted);font-size:13px;text-align:center;padding:16px">Lager plan med AI… (kan ta opptil 30 sek første gang) ⏳</div>';
 
   // Forsøk AI-plan, fall tilbake til regelbasert ved feil
   for (const endpoint of ['/plan', '/plan/uten-ai']) {
@@ -2412,6 +2416,7 @@ async function loggUt() {
 function visApp() {
   document.getElementById('auth-screen').style.display = 'none';
   document.getElementById('app-shell').style.display = '';
+  vekkeServer();
   sjekkOnboarding();
   hentPlan();
   oppdaterStatOkter();
