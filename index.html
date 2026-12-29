@@ -1366,10 +1366,27 @@ function vekkeServer() {
   fetch(BACKEND + '/helse', { method: 'GET' }).catch(() => {});
 }
 
+function planTilOkt(plan) {
+  const dager = plan?.dager;
+  if (!Array.isArray(dager) || !dager.length) return null;
+  const dag = dager.find(d => d.dato === iDag()) || dager[0];
+  if (!dag || dag.type === 'hvile') return { hvile: true, melding: plan.pt_melding || '' };
+  let ovelser = (dag.ovelser || []).map(o => ({
+    navn: o.navn, sett: o.sett, reps: o.reps,
+    vekt: o.kg ? o.kg + ' kg' : '',
+  }));
+  if (!ovelser.length) {
+    ovelser = (dag.deler || []).map(d => ({ navn: d.tekst, reps: (d.minutter * (d.ganger || 1)) + ' min' }));
+  }
+  const melding = [plan.pt_melding, dag.beskrivelse, dag.tempo ? 'Tempo: ' + dag.tempo : '', dag.pulssone ? 'Pulssone: ' + dag.pulssone : '']
+    .filter(Boolean).join(' · ');
+  return { økt: { navn: dag.tittel || 'Treningsøkt', varighet_min: dag.minutter || 60, øvelser: ovelser, melding } };
+}
+
 async function hentPlan() {
   if (currentPlan) { visPlan(currentPlan); return; }
   const cached = ls('ptc_plan_' + iDag(), null);
-  if (cached) { currentPlan = cached; visPlan(currentPlan); return; }
+  if (cached && (cached.økt || cached.hvile)) { currentPlan = cached; visPlan(currentPlan); return; }
 
   // Vis lokal plan umiddelbart så appen er brukbar med én gang
   visPlan(null);
@@ -1392,8 +1409,9 @@ async function _hentAiPlan() {
       clearTimeout(tid);
       if (!res.ok) continue;
       const data = await res.json();
-      if (data.plan?.økt) {
-        currentPlan = data.plan;
+      const okt = planTilOkt(data.plan);
+      if (okt) {
+        currentPlan = okt;
         lsSave('ptc_plan_' + iDag(), currentPlan);
         visPlan(currentPlan);
         return;
@@ -1434,6 +1452,20 @@ const LOKAL_UKESPLAN = {
 };
 
 function visPlan(plan) {
+  if (plan?.hvile) {
+    window._ekstraOkter = Object.values(LOKAL_UKESPLAN);
+    document.getElementById('plan-container').innerHTML = `
+      <div class="card"><div class="card-body" style="text-align:center;padding:24px;display:flex;flex-direction:column;gap:12px">
+        <div style="font-size:40px">😴</div>
+        <div style="font-weight:800;font-size:16px">Hviledag</div>
+        <div style="color:var(--fg-muted);font-size:13px">${plan.melding || 'Fokus på restitusjon og ernæring'}</div>
+        <button class="btn btn-secondary btn-full" onclick="visEkstraOktValg()">Vil trene likevel →</button>
+      </div></div>`;
+    document.getElementById('hero-okt-tittel').textContent = 'Hviledag 😴';
+    document.getElementById('hero-okt-sub').textContent = 'Fokus på restitusjon';
+    document.getElementById('start-okt-btn').style.display = 'none';
+    return;
+  }
   if (!plan || !plan.økt) {
     const dag = new Date().getDay(); // 0=søn,1=man,...,6=lør
     const lokalOkt = LOKAL_UKESPLAN[dag];
