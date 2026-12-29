@@ -1204,8 +1204,13 @@ body {
       <input id="erf-okter" class="onb-input" type="number" min="0" max="7" inputmode="numeric" placeholder="F.eks. 4">
     </div>
     <div class="onb-felt">
-      <label class="onb-label">Hvor lenge kan du løpe i ett strekk? <span style="color:var(--fg-muted);font-weight:400">(minutter, valgfritt)</span></label>
-      <input id="erf-lop" class="onb-input" type="number" min="0" max="300" inputmode="numeric" placeholder="F.eks. 30">
+      <label class="onb-label">En vanlig løpetur nylig <span style="color:var(--fg-muted);font-weight:400">(distanse og tid, valgfritt)</span></label>
+      <div style="display:flex;align-items:center;gap:8px">
+        <input id="erf-lop-km" class="onb-input" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="km" style="margin:0" oninput="erfOppdaterTempo()">
+        <span style="color:var(--fg-muted)">på</span>
+        <input id="erf-lop" class="onb-input" type="number" min="0" max="600" inputmode="numeric" placeholder="min" style="margin:0" oninput="erfOppdaterTempo()">
+      </div>
+      <div id="erf-tempo" style="font-size:13px;color:var(--fg-muted);margin-top:4px;min-height:16px"></div>
     </div>
     <div class="onb-felt">
       <label class="onb-label">Vanlige vekter <span style="color:var(--fg-muted);font-weight:400">(et vanlig tungt sett, f.eks. 80 kg × 6. Hopp over det du ikke vet.)</span></label>
@@ -1544,7 +1549,7 @@ function bildeForBackend() {
   const seeds = erfaringSeeds();
   const harEkte = new Set(okter.map(o => o.dato));
   seeds.okter.filter(o => o.dato >= fra && !harEkte.has(o.dato)).forEach(o => okter.push({
-    dato: o.dato, type: o.type, minutter: o.minutter, km: null, snittpuls: null, rpe: null,
+    dato: o.dato, type: o.type, minutter: o.minutter, km: o.km || null, snittpuls: null, rpe: null,
   }));
   b.okter_siste_6_uker = okter;
 
@@ -3158,6 +3163,8 @@ function erfFlyttTil(containerId, data) {
   if (d.aar) erfVelgAar(d.aar);
   document.getElementById('erf-okter').value = d.okter_na ?? '';
   document.getElementById('erf-lop').value = d.lop_min ?? '';
+  document.getElementById('erf-lop-km').value = d.lop_km ?? '';
+  erfOppdaterTempo();
   document.getElementById('erf-lofter').innerHTML = ERF_OVELSER.map((navn, i) => {
     const l = (d.lofter || {})[navn] || {};
     return `<div style="display:flex;align-items:center;gap:8px">
@@ -3169,13 +3176,30 @@ function erfFlyttTil(containerId, data) {
   }).join('');
 }
 
+function erfOppdaterTempo() {
+  const km = parseFloat(document.getElementById('erf-lop-km').value);
+  const min = parseFloat(document.getElementById('erf-lop').value);
+  const el = document.getElementById('erf-tempo');
+  if (!el) return;
+  if (km > 0 && min > 0) {
+    const s = Math.round(min * 60 / km);
+    el.textContent = 'Fart: ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' min/km';
+  } else el.textContent = '';
+}
+
 // Leser skjemaet. Returnerer { data } (null hvis alt er tomt) eller { feil }
 function erfLes() {
   const okter = document.getElementById('erf-okter').value;
   const lop = document.getElementById('erf-lop').value;
-  const d = { aar: erfAar, okter_na: okter === '' ? null : parseInt(okter), lop_min: lop === '' ? null : parseInt(lop), lofter: {}, dato: iDag() };
+  const lopKm = document.getElementById('erf-lop-km').value;
+  const d = { aar: erfAar, okter_na: okter === '' ? null : parseInt(okter), lop_min: lop === '' ? null : parseFloat(lop), lop_km: lopKm === '' ? null : parseFloat(lopKm), lofter: {}, dato: iDag() };
   if (d.okter_na !== null && (d.okter_na < 0 || d.okter_na > 7)) return { feil: 'Økter i uka må være mellom 0 og 7' };
-  if (d.lop_min !== null && (d.lop_min < 0 || d.lop_min > 300)) return { feil: 'Løpetid må være mellom 0 og 300 minutter' };
+  if ((d.lop_min === null) !== (d.lop_km === null)) return { feil: 'Fyll inn både km og tid for løpeturen' };
+  if (d.lop_km !== null) {
+    if (!(d.lop_km > 0 && d.lop_km <= 100) || !(d.lop_min > 0 && d.lop_min <= 600)) return { feil: 'Sjekk km og tid på løpeturen' };
+    const tempo = d.lop_min / d.lop_km;
+    if (tempo < 2.5 || tempo > 15) return { feil: 'Farten ser urealistisk ut. Sjekk km og tid' };
+  }
   for (let i = 0; i < ERF_OVELSER.length; i++) {
     const kg = parseFloat(document.getElementById('erf-kg-' + i).value);
     const reps = parseInt(document.getElementById('erf-reps-' + i).value);
@@ -3183,7 +3207,7 @@ function erfLes() {
     if (!(kg > 0 && kg <= 500) || !(reps >= 1 && reps <= 30)) return { feil: `Sjekk vekt og reps for ${ERF_OVELSER[i]}` };
     d.lofter[ERF_OVELSER[i]] = { kg, reps };
   }
-  const tom = !d.aar && d.okter_na === null && d.lop_min === null && !Object.keys(d.lofter).length;
+  const tom = !d.aar && d.okter_na === null && d.lop_km === null &&!Object.keys(d.lofter).length;
   return { data: tom ? null : d };
 }
 
@@ -3203,6 +3227,7 @@ function erfSammendrag(e) {
   const deler = [];
   if (aar) deler.push(aar);
   if (e.okter_na !== null && e.okter_na !== undefined) deler.push(e.okter_na + ' økter/uke');
+  if (e.lop_km && e.lop_min) { const s = Math.round(e.lop_min * 60 / e.lop_km); deler.push(Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' min/km'); }
   const n = Object.keys(e.lofter || {}).length;
   if (n) deler.push(n + ' startvekter');
   return (deler.join(', ') || 'Lagt til') + ' →';
@@ -3253,7 +3278,7 @@ function erfaringSeeds() {
       okter.push({ dato: dagMinus(w * 7 + 1 + Math.floor(j * 7 / perUke)), type, minutter: p.tid || 45, km: null, snittpuls: null, rpe: null, kilde: 'egenrapportert' });
     }
   }
-  if (e.lop_min) okter.push({ dato: dagMinus(3), type: 'lop', minutter: e.lop_min, km: null, snittpuls: null, rpe: null, kilde: 'egenrapportert' });
+  if (e.lop_km && e.lop_min) okter.push({ dato: dagMinus(3), type: 'lop', minutter: e.lop_min, km: e.lop_km, snittpuls: null, rpe: null, kilde: 'egenrapportert' });
   const styrke = Object.entries(e.lofter || {}).map(([ovelse, l]) => {
     const kg8 = l.kg * (1 + l.reps / 30) / (1 + 8 / 30);
     return { dato: dagMinus(1), ovelse, kg: Math.max(2.5, Math.round(kg8 * 0.9 / 2.5) * 2.5), reps: [8, 8, 8], kilde: 'egenrapportert' };
