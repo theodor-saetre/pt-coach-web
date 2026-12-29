@@ -496,6 +496,7 @@ body {
       <div class="onb-dot" id="onb-dot-5"></div>
       <div class="onb-dot" id="onb-dot-6"></div>
       <div class="onb-dot" id="onb-dot-7"></div>
+      <div class="onb-dot" id="onb-dot-8"></div>
     </div>
   </div>
 
@@ -693,8 +694,16 @@ body {
     </div>
   </div>
 
-  <!-- Steg 7: Oppsummering -->
+  <!-- Steg 7: Erfaring og startvekter -->
   <div id="onb-steg-7" class="onb-steg" style="display:none">
+    <div style="font-size:36px;margin-bottom:12px">📈</div>
+    <h1 class="onb-tittel">Hvor er du i dag?</h1>
+    <p class="onb-sub">Dette gjør at planen starter på riktig nivå, og at du slipper uker med gjetting. Alt er valgfritt.</p>
+    <div id="erf-container"></div>
+  </div>
+
+  <!-- Steg 8: Oppsummering -->
+  <div id="onb-steg-8" class="onb-steg" style="display:none">
     <div style="font-size:36px;margin-bottom:12px">🎯</div>
     <h1 class="onb-tittel">Ditt opplegg</h1>
     <p class="onb-sub">Dette har vi tilpasset deg. Appen justerer seg underveis etter treningen, maten og vekten din.</p>
@@ -943,6 +952,10 @@ body {
         <span class="settings-label">Dager/uke</span>
         <span class="settings-val" id="profil-info-dager">—</span>
       </div>
+      <div class="settings-row" style="cursor:pointer" onclick="åpneErfaring()">
+        <span class="settings-label">Erfaring og startvekter</span>
+        <span class="settings-val" id="profil-info-erfaring">Legg til →</span>
+      </div>
       <div class="settings-row" style="cursor:pointer" onclick="oppdaterVekt()">
         <span class="settings-label">Nåvekt</span>
         <span class="settings-val" id="settings-vekt">68 kg →</span>
@@ -1173,6 +1186,43 @@ body {
 
 <!-- Hidden camera input for barcode scanning -->
 <input type="file" id="skann-input" accept="image/*" capture="environment" style="display:none" onchange="behandleSkannBilde(this)">
+
+<!-- Erfaringsskjema: ett skjema som flyttes mellom onboarding og profil -->
+<div id="erf-holder" style="display:none">
+  <div id="erfaring-blokk" style="display:flex;flex-direction:column;gap:14px">
+    <div class="onb-felt">
+      <label class="onb-label">Hvor lenge har du trent jevnt?</label>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
+        <button class="onb-chip" id="erf-aar-under6m" onclick="erfVelgAar('under6m')">Under 6 mnd</button>
+        <button class="onb-chip" id="erf-aar-6m-2" onclick="erfVelgAar('6m-2')">6 mnd – 2 år</button>
+        <button class="onb-chip" id="erf-aar-2-5" onclick="erfVelgAar('2-5')">2–5 år</button>
+        <button class="onb-chip" id="erf-aar-over5" onclick="erfVelgAar('over5')">Over 5 år</button>
+      </div>
+    </div>
+    <div class="onb-felt">
+      <label class="onb-label">Hvor mange økter tar du i uka akkurat nå?</label>
+      <input id="erf-okter" class="onb-input" type="number" min="0" max="7" inputmode="numeric" placeholder="F.eks. 4">
+    </div>
+    <div class="onb-felt">
+      <label class="onb-label">Hvor lenge kan du løpe i ett strekk? <span style="color:var(--fg-muted);font-weight:400">(minutter, valgfritt)</span></label>
+      <input id="erf-lop" class="onb-input" type="number" min="0" max="300" inputmode="numeric" placeholder="F.eks. 30">
+    </div>
+    <div class="onb-felt">
+      <label class="onb-label">Vanlige vekter <span style="color:var(--fg-muted);font-weight:400">(et vanlig tungt sett, f.eks. 80 kg × 6. Hopp over det du ikke vet.)</span></label>
+      <div id="erf-lofter" style="display:flex;flex-direction:column;gap:8px;margin-top:6px"></div>
+    </div>
+  </div>
+</div>
+<div class="amount-modal" id="erfaring-modal" onclick="if(event.target===this)lukkErfaring()">
+  <div class="amount-sheet" onclick="event.stopPropagation()" style="max-height:90vh;overflow-y:auto;padding-bottom:max(env(safe-area-inset-bottom,0px),24px)">
+    <div class="amount-title">Erfaring og startvekter</div>
+    <div id="erf-modal-container"></div>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="btn btn-secondary" style="flex:1" onclick="lukkErfaring()">Avbryt</button>
+      <button class="btn btn-primary" style="flex:2" onclick="lagreErfaring()">Lagre</button>
+    </div>
+  </div>
+</div>
 
 <!-- Måltidsbilde: input og resultat -->
 <input type="file" id="foto-input" accept="image/*" style="display:none" onchange="analyserMatbilde(this)">
@@ -1490,6 +1540,12 @@ function bildeForBackend() {
       okter.push({ dato, type: AKT_TIL_TYPE[a.navn] || 'annet', minutter: a.min || 0, km: null, snittpuls: null, rpe: null });
     });
   }
+  // Oppgitt erfaring gir startgrunnlag. Ekte logging har alltid forrang.
+  const seeds = erfaringSeeds();
+  const harEkte = new Set(okter.map(o => o.dato));
+  seeds.okter.filter(o => o.dato >= fra && !harEkte.has(o.dato)).forEach(o => okter.push({
+    dato: o.dato, type: o.type, minutter: o.minutter, km: null, snittpuls: null, rpe: null,
+  }));
   b.okter_siste_6_uker = okter;
 
   const styrke = [];
@@ -1499,6 +1555,8 @@ function bildeForBackend() {
     const maks = Math.max(...ferdige.map(s => parseFloat(s.kg)));
     styrke.push({ dato: h.dato, ovelse: navn, kg: maks, reps: ferdige.filter(s => parseFloat(s.kg) === maks).map(s => parseInt(s.reps)) });
   }));
+  const harLogget = new Set(styrke.map(s => s.ovelse));
+  seeds.styrke.filter(s => !harLogget.has(s.ovelse)).forEach(s => styrke.push({ dato: s.dato, ovelse: s.ovelse, kg: s.kg, reps: s.reps }));
   b.styrke_logg = styrke;
 
   const vekter = ls('ptc_vekt_logg', []).filter(e => e.dato >= fra && e.kg > 0);
@@ -2623,6 +2681,7 @@ function oppdaterProfilVisning() {
     const prefArr = Array.isArray(profil.treningspreferanser) ? profil.treningspreferanser : [];
     if (e('profil-info-pref')) e('profil-info-pref').textContent = prefArr.length ? prefArr.join(', ') : '—';
     if (e('profil-info-dager')) e('profil-info-dager').textContent = (profil.dager || 4) + ' dager, ' + (profil.tid || 60) + ' min';
+    if (e('profil-info-erfaring')) e('profil-info-erfaring').textContent = erfSammendrag(profil.erfaring);
   }
   loggVektDag(vekt);
   setTimeout(tegnVektGraf, 50);
@@ -2878,7 +2937,7 @@ async function lastDataFraFirestore(uid) {
 
 async function lagreProfilFirestore(profil) {
   if (!fbUser) return;
-  try { await fbDb.collection('users').doc(fbUser.uid).set({ profil, vekt: profil.vekt || hentVekt() }, { merge: true }); } catch {}
+  try { await fbDb.collection('users').doc(fbUser.uid).set({ profil, vekt: profil.vekt || hentVekt() }, { mergeFields: ['profil', 'vekt'] }); } catch {}
 }
 
 async function syncDataFirestore() {
@@ -2969,15 +3028,16 @@ function visOnboarding() {
 }
 
 function onbGåTilSteg(n) {
-  for (let i = 1; i <= 7; i++) {
+  for (let i = 1; i <= 8; i++) {
     const steg = document.getElementById('onb-steg-' + i);
     if (steg) steg.style.display = i === n ? 'block' : 'none';
     const dot = document.getElementById('onb-dot-' + i);
     if (dot) dot.classList.toggle('active', i <= n);
   }
   document.getElementById('onb-tilbake').style.display = n === 1 ? 'none' : '';
-  document.getElementById('onb-neste').textContent = n === 7 ? 'Start appen 🚀' : n === 6 ? 'Se opplegget mitt →' : 'Neste →';
-  if (n === 7) visOnbOppsummering();
+  document.getElementById('onb-neste').textContent = n === 8 ? 'Start appen 🚀' : n === 7 ? 'Se opplegget mitt →' : 'Neste →';
+  if (n === 7) erfFlyttTil('erf-container', onbData.erfaring);
+  if (n === 8) visOnbOppsummering();
   onbSteg = n;
 }
 
@@ -3067,10 +3127,138 @@ function onbNeste() {
     onbData.skader = document.getElementById('onb-skader').value.trim();
     onbData.ekstra_info = document.getElementById('onb-ekstra').value.trim();
   } else if (onbSteg === 7) {
+    const res = erfLes();
+    if (res.feil) { visTost(res.feil); return; }
+    onbData.erfaring = res.data;
+    onbData.niva = erfNiva(res.data, onbData.niva);
+  } else if (onbSteg === 8) {
     onbFullfor();
     return;
   }
   onbGåTilSteg(onbSteg + 1);
+}
+
+// ── Erfaring og startvekter ─────────────────────────────
+const ERF_OVELSER = ['Knebøy', 'Benkpress', 'Markløft', 'Skulderpress', 'Nedtrekk', 'Roing'];
+let erfAar = null;
+
+function erfVelgAar(v) {
+  erfAar = erfAar === v ? null : v;
+  ['under6m', '6m-2', '2-5', 'over5'].forEach(x =>
+    document.getElementById('erf-aar-' + x)?.classList.toggle('selected', x === erfAar));
+}
+
+function erfFlyttTil(containerId, data) {
+  const blokk = document.getElementById('erfaring-blokk');
+  const mål = document.getElementById(containerId);
+  if (!blokk || !mål) return;
+  mål.appendChild(blokk);
+  const d = data || {};
+  erfVelgAar(null);
+  if (d.aar) erfVelgAar(d.aar);
+  document.getElementById('erf-okter').value = d.okter_na ?? '';
+  document.getElementById('erf-lop').value = d.lop_min ?? '';
+  document.getElementById('erf-lofter').innerHTML = ERF_OVELSER.map((navn, i) => {
+    const l = (d.lofter || {})[navn] || {};
+    return `<div style="display:flex;align-items:center;gap:8px">
+      <span style="flex:1;font-size:14px">${navn}</span>
+      <input id="erf-kg-${i}" class="onb-input" type="number" min="0" max="500" step="0.5" inputmode="decimal" placeholder="kg" value="${l.kg ?? ''}" style="width:78px;margin:0">
+      <span style="color:var(--fg-muted)">×</span>
+      <input id="erf-reps-${i}" class="onb-input" type="number" min="1" max="30" inputmode="numeric" placeholder="reps" value="${l.reps ?? ''}" style="width:70px;margin:0">
+    </div>`;
+  }).join('');
+}
+
+// Leser skjemaet. Returnerer { data } (null hvis alt er tomt) eller { feil }
+function erfLes() {
+  const okter = document.getElementById('erf-okter').value;
+  const lop = document.getElementById('erf-lop').value;
+  const d = { aar: erfAar, okter_na: okter === '' ? null : parseInt(okter), lop_min: lop === '' ? null : parseInt(lop), lofter: {}, dato: iDag() };
+  if (d.okter_na !== null && (d.okter_na < 0 || d.okter_na > 7)) return { feil: 'Økter i uka må være mellom 0 og 7' };
+  if (d.lop_min !== null && (d.lop_min < 0 || d.lop_min > 300)) return { feil: 'Løpetid må være mellom 0 og 300 minutter' };
+  for (let i = 0; i < ERF_OVELSER.length; i++) {
+    const kg = parseFloat(document.getElementById('erf-kg-' + i).value);
+    const reps = parseInt(document.getElementById('erf-reps-' + i).value);
+    if (!kg && !reps) continue;
+    if (!(kg > 0 && kg <= 500) || !(reps >= 1 && reps <= 30)) return { feil: `Sjekk vekt og reps for ${ERF_OVELSER[i]}` };
+    d.lofter[ERF_OVELSER[i]] = { kg, reps };
+  }
+  const tom = !d.aar && d.okter_na === null && d.lop_min === null && !Object.keys(d.lofter).length;
+  return { data: tom ? null : d };
+}
+
+// Erfaring kan bare løfte nivået, aldri senke det
+function erfNiva(e, niva) {
+  if (!e || !e.aar) return niva;
+  const rekke = ['nybegynner', 'middels', 'avansert'];
+  let minst = 'nybegynner';
+  if ((e.aar === '2-5' || e.aar === 'over5') && (e.okter_na ?? 0) >= 3) minst = 'middels';
+  if (e.aar === 'over5' && (e.okter_na ?? 0) >= 4) minst = 'avansert';
+  return rekke.indexOf(minst) > rekke.indexOf(niva) ? minst : niva;
+}
+
+function erfSammendrag(e) {
+  if (!e) return 'Legg til →';
+  const aar = { 'under6m': 'under 6 mnd', '6m-2': '6 mnd – 2 år', '2-5': '2–5 år', 'over5': 'over 5 år' }[e.aar];
+  const deler = [];
+  if (aar) deler.push(aar);
+  if (e.okter_na !== null && e.okter_na !== undefined) deler.push(e.okter_na + ' økter/uke');
+  const n = Object.keys(e.lofter || {}).length;
+  if (n) deler.push(n + ' startvekter');
+  return (deler.join(', ') || 'Lagt til') + ' →';
+}
+
+function åpneErfaring() {
+  const p = hentProfilFraLS() || {};
+  erfFlyttTil('erf-modal-container', p.erfaring);
+  document.getElementById('erfaring-modal').classList.add('open');
+}
+
+function lukkErfaring() {
+  document.getElementById('erfaring-modal').classList.remove('open');
+}
+
+function lagreErfaring() {
+  const res = erfLes();
+  if (res.feil) { visTost(res.feil); return; }
+  const p = hentProfilFraLS();
+  if (!p) return;
+  p.erfaring = res.data;
+  p.niva = erfNiva(res.data, p.niva);
+  lsSave('ptc_profil', p);
+  lagreProfilFirestore(p);
+  _brukProfilPåBILDE(p);
+  lsSave('ptc_plan_' + iDag(), null);
+  currentPlan = null;
+  lukkErfaring();
+  oppdaterProfilVisning();
+  hentPlan();
+  visTost('Erfaring lagret. Henter ny plan…');
+}
+
+// Startgrunnlag fra oppgitt erfaring. Merkes som egenrapportert og ligger før registreringsdatoen,
+// så ekte logging alltid overstyrer.
+function erfaringSeeds() {
+  const p = hentProfilFraLS();
+  const e = p?.erfaring;
+  if (!e) return { okter: [], styrke: [] };
+  const ref = new Date(e.dato || p.registrert || iDag());
+  const dagMinus = n => { const d = new Date(ref); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+  const prefs = p.treningspreferanser || [];
+  const type = !prefs.length || prefs.includes('styrke') ? 'styrke' : 'annet';
+  const okter = [];
+  const perUke = Math.min(7, e.okter_na || 0);
+  for (let w = 0; w < 4; w++) {
+    for (let j = 0; j < perUke; j++) {
+      okter.push({ dato: dagMinus(w * 7 + 1 + Math.floor(j * 7 / perUke)), type, minutter: p.tid || 45, km: null, snittpuls: null, rpe: null, kilde: 'egenrapportert' });
+    }
+  }
+  if (e.lop_min) okter.push({ dato: dagMinus(3), type: 'lop', minutter: e.lop_min, km: null, snittpuls: null, rpe: null, kilde: 'egenrapportert' });
+  const styrke = Object.entries(e.lofter || {}).map(([ovelse, l]) => {
+    const kg8 = l.kg * (1 + l.reps / 30) / (1 + 8 / 30);
+    return { dato: dagMinus(1), ovelse, kg: Math.max(2.5, Math.round(kg8 * 0.9 / 2.5) * 2.5), reps: [8, 8, 8], kilde: 'egenrapportert' };
+  });
+  return { okter, styrke };
 }
 
 function visOnbOppsummering() {
@@ -3125,6 +3313,7 @@ function onbFullfor() {
     skader: onbData.skader || '',
     ekstra_info: onbData.ekstra_info || '',
     treningspreferanser: onbData.treningspreferanser || [],
+    erfaring: onbData.erfaring || null,
     onboarded: true, registrert: iDag()
   };
   lsSave('ptc_profil', profil);
