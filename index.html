@@ -495,6 +495,7 @@ body {
       <div class="onb-dot" id="onb-dot-4"></div>
       <div class="onb-dot" id="onb-dot-5"></div>
       <div class="onb-dot" id="onb-dot-6"></div>
+      <div class="onb-dot" id="onb-dot-7"></div>
     </div>
   </div>
 
@@ -575,6 +576,13 @@ body {
         <div style="flex:1"><div style="font-weight:700">Generell helse</div><div style="font-size:12px;color:var(--fg-muted)">Mobilitet, energi og velvære</div></div>
         <span class="onb-hake" id="hake-helse">✓</span>
       </button>
+    </div>
+    <div class="onb-felt" id="onb-malvekt-wrap" style="display:none;margin-top:16px">
+      <label class="onb-label">Målvekt <span style="color:var(--fg-muted);font-weight:400">(valgfritt)</span></label>
+      <div class="onb-tal-rad">
+        <input id="onb-malvekt" class="onb-input" type="number" placeholder="70" min="30" max="300" step="0.5" inputmode="decimal">
+        <span class="onb-enhet">kg</span>
+      </div>
     </div>
   </div>
 
@@ -683,6 +691,14 @@ body {
       <label class="onb-label">Er det noe AI-en bør vite om deg? <span style="color:var(--fg-muted);font-weight:400">(valgfritt)</span></label>
       <textarea id="onb-ekstra" class="onb-input" rows="3" placeholder="F.eks. «Vil løpe maraton til sommeren», «Bryllup i august», «Vil bare komme i gang igjen»…" style="resize:none;line-height:1.4"></textarea>
     </div>
+  </div>
+
+  <!-- Steg 7: Oppsummering -->
+  <div id="onb-steg-7" class="onb-steg" style="display:none">
+    <div style="font-size:36px;margin-bottom:12px">🎯</div>
+    <h1 class="onb-tittel">Ditt opplegg</h1>
+    <p class="onb-sub">Dette har vi tilpasset deg. Appen justerer seg underveis etter treningen, maten og vekten din.</p>
+    <div id="onb-oppsummering" style="display:flex;flex-direction:column;gap:10px;margin-top:8px"></div>
   </div>
 
   <!-- Navigasjon -->
@@ -839,6 +855,8 @@ body {
   </div>
 
   <div class="section" style="padding-top:0">
+    <div id="mat-tips" style="display:none;background:var(--accent-soft);border:1px solid var(--accent);border-radius:var(--r);padding:12px 14px;font-size:13px;color:var(--fg-mid);line-height:1.5;margin-bottom:12px"></div>
+    <button class="btn btn-primary btn-full" onclick="openFoto()" style="margin-bottom:14px">📸 Ta bilde av måltidet</button>
     <div class="section-label">Spist i dag</div>
     <div class="card">
       <div id="mat-logg-liste">
@@ -1030,6 +1048,11 @@ body {
       </div>
     </div>
 
+    <div class="onb-felt" id="ed-malvekt-wrap" style="display:none">
+      <label class="onb-label">Målvekt (kg)</label>
+      <input id="ed-malvekt" class="onb-input" type="number" inputmode="decimal" step="0.5" min="30" max="300" placeholder="70">
+    </div>
+
     <!-- Utstyr -->
     <div class="onb-felt">
       <label class="onb-label">Utstyr (kroppsvekt alltid inkludert)</label>
@@ -1151,6 +1174,15 @@ body {
 <!-- Hidden camera input for barcode scanning -->
 <input type="file" id="skann-input" accept="image/*" capture="environment" style="display:none" onchange="behandleSkannBilde(this)">
 
+<!-- Måltidsbilde: input og resultat -->
+<input type="file" id="foto-input" accept="image/*" style="display:none" onchange="analyserMatbilde(this)">
+<div class="amount-modal" id="foto-modal" onclick="if(event.target===this)lukkFoto()">
+  <div class="amount-sheet" onclick="event.stopPropagation()" style="max-height:88vh;overflow-y:auto;padding-bottom:max(env(safe-area-inset-bottom,0px),24px)">
+    <div class="amount-title">📸 Måltidet ditt</div>
+    <div id="foto-innhold"></div>
+  </div>
+</div>
+
 <!-- ═══════════════════ BOTTOM NAV ═══════════════════ -->
 <!-- ═══════════════════ CHAT ═══════════════════ -->
 <div id="screen-chat" class="screen" style="display:none;flex-direction:column">
@@ -1228,19 +1260,67 @@ fbAuth.onAuthStateChanged(async user => {
 const BACKEND = 'https://pt-coach-backend-pw8d.onrender.com';
 let KCAL_MÅL = 2900;
 
+function malListe(profil) {
+  return Array.isArray(profil?.mal) ? profil.mal : (profil?.mal ? [profil.mal] : []);
+}
+
+// Vektendring i kg per uke over de siste ukene (null hvis for lite data)
+function vektTrendPerUke() {
+  const fra = datoMinus(28);
+  const logg = ls('ptc_vekt_logg', []).filter(e => e.dato >= fra && e.kg > 0);
+  if (logg.length < 3) return null;
+  const dager = (new Date(logg[logg.length - 1].dato) - new Date(logg[0].dato)) / 86400000;
+  if (dager < 10) return null;
+  const n = logg.length;
+  const xs = logg.map(e => (new Date(e.dato) - new Date(logg[0].dato)) / 86400000);
+  const ys = logg.map(e => e.kg);
+  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+  const sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
+  if (!sxx) return null;
+  const helning = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / sxx;
+  return helning * 7;
+}
+
+// Justering i kcal basert på om vekten beveger seg i riktig retning
+function trendJustering(profil) {
+  const t = vektTrendPerUke();
+  if (t === null) return 0;
+  const mal = malListe(profil);
+  if (mal.includes('vekttap')) {
+    if (t > -0.15) return -150;
+    if (t < -1.0) return 150;
+  } else if (mal.includes('muskler')) {
+    if (t < 0) return 150;
+    if (t > 0.6) return -150;
+  }
+  return 0;
+}
+
 function beregnKcalMål(profil) {
-  if (!profil?.vekt || !profil?.hoyde || !profil?.alder) return 2500;
+  const vekt = hentVekt() || profil?.vekt;
+  if (!vekt || !profil?.hoyde || !profil?.alder) return 2500;
   // Mifflin-St Jeor BMR
   const bmr = profil.kjonn === 'kvinne'
-    ? 10 * profil.vekt + 6.25 * profil.hoyde - 5 * profil.alder - 161
-    : 10 * profil.vekt + 6.25 * profil.hoyde - 5 * profil.alder + 5;
+    ? 10 * vekt + 6.25 * profil.hoyde - 5 * profil.alder - 161
+    : 10 * vekt + 6.25 * profil.hoyde - 5 * profil.alder + 5;
   const dager = profil.dager || 4;
   const faktor = dager <= 2 ? 1.375 : dager <= 4 ? 1.55 : 1.725;
   const tdee = Math.round(bmr * faktor);
-  const malArr = Array.isArray(profil.mal) ? profil.mal : (profil.mal ? [profil.mal] : []);
-  if (malArr.includes('vekttap')) return tdee - 400;
-  if (malArr.includes('muskler')) return tdee + 200;
-  return tdee;
+  const mal = malListe(profil);
+  let kcal = tdee;
+  if (mal.includes('vekttap')) kcal = tdee - 400;
+  else if (mal.includes('muskler')) kcal = tdee + 200;
+  return kcal + trendJustering(profil);
+}
+
+function makroMål(profil) {
+  const vekt = hentVekt() || profil?.vekt || 70;
+  const mal = malListe(profil);
+  const perKg = mal.includes('muskler') || mal.includes('vekttap') ? 2.0 : 1.5;
+  const p = Math.round(vekt * perKg);
+  const f = Math.round(KCAL_MÅL * 0.27 / 9);
+  const k = Math.max(0, Math.round((KCAL_MÅL - p * 4 - f * 9) / 4));
+  return { p, f, k };
 }
 
 const BILDE = {
@@ -1322,7 +1402,7 @@ function goTo(id) {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('screen-' + id)?.classList.add('active');
   document.getElementById('nav-' + id)?.classList.add('active');
-  if (id === 'mat') oppdaterMatVisning();
+  if (id === 'mat') { oppdaterMatVisning(); vekkeServer(); }
   if (id === 'logg') oppdaterLoggVisning();
   if (id === 'profil') oppdaterProfilVisning();
 }
@@ -1366,6 +1446,68 @@ function vekkeServer() {
   fetch(BACKEND + '/helse', { method: 'GET' }).catch(() => {});
 }
 
+function datoMinus(n) {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+const AKT_TIL_TYPE = { 'Løping': 'lop', 'Sykling': 'sykkel', 'Padel': 'padel', 'Fotball': 'fotball', 'Gåtur': 'gange', 'Styrke': 'styrke' };
+
+// Dagens mat og trening, til coachen
+function loggITag() {
+  const p = hentProfilFraLS();
+  const spist = matLogg.reduce((s, e) => s + e.kcal, 0);
+  const protein = matLogg.reduce((s, e) => s + e.p, 0);
+  return {
+    kcal_mal: KCAL_MÅL,
+    kcal_spist: Math.round(spist),
+    protein_g: Math.round(protein),
+    protein_mal_g: makroMål(p).p,
+    aktiviteter: hentAktiviteter().map(a => `${a.navn} ${a.min} min`),
+    okt_planlagt: currentPlan?.økt?.navn || null,
+    okt_fullfort: hentLoggHistorikk().some(h => h.dato === iDag()),
+  };
+}
+
+// Setter sammen det backend trenger: alle logger i riktig format
+function bildeForBackend() {
+  const b = JSON.parse(JSON.stringify(BILDE));
+  const fra = datoMinus(42);
+  const hist = hentLoggHistorikk().filter(h => h.dato >= fra);
+
+  const okter = hist.map(h => ({
+    dato: h.dato, type: h.type || 'styrke', minutter: h.minutter || 45,
+    km: null, snittpuls: null, rpe: h.rpe || null,
+  }));
+  for (let i = 0; i < 42; i++) {
+    const dato = datoMinus(i);
+    ls('ptc_akt_' + dato, []).forEach(a => {
+      if (a.fraOkt) return;
+      okter.push({ dato, type: AKT_TIL_TYPE[a.navn] || 'annet', minutter: a.min || 0, km: null, snittpuls: null, rpe: null });
+    });
+  }
+  b.okter_siste_6_uker = okter;
+
+  const styrke = [];
+  hist.forEach(h => Object.entries(h.logg || {}).forEach(([navn, sett]) => {
+    const ferdige = sett.filter(s => parseFloat(s.kg) > 0 && parseInt(s.reps) > 0);
+    if (!ferdige.length) return;
+    const maks = Math.max(...ferdige.map(s => parseFloat(s.kg)));
+    styrke.push({ dato: h.dato, ovelse: navn, kg: maks, reps: ferdige.filter(s => parseFloat(s.kg) === maks).map(s => parseInt(s.reps)) });
+  }));
+  b.styrke_logg = styrke;
+
+  const vekter = ls('ptc_vekt_logg', []).filter(e => e.dato >= fra && e.kg > 0);
+  if (vekter.length) b.vekt_logg = vekter.map(e => ({ dato: e.dato, kg: e.kg }));
+
+  b.bruker.niva_egenvurdering = b.bruker.niva_egenvurdering === 'avansert' ? 'erfaren' : b.bruker.niva_egenvurdering;
+  if (!['mann', 'kvinne'].includes(b.bruker.kjonn)) b.bruker.kjonn = 'ukjent';
+  b.dato_i_dag = iDag();
+  b.logg_i_dag = loggITag();
+  return b;
+}
+
 function planTilOkt(plan) {
   const dager = plan?.dager;
   if (!Array.isArray(dager) || !dager.length) return null;
@@ -1378,9 +1520,11 @@ function planTilOkt(plan) {
   if (!ovelser.length) {
     ovelser = (dag.deler || []).map(d => ({ navn: d.tekst, reps: (d.minutter * (d.ganger || 1)) + ' min' }));
   }
-  const melding = [plan.pt_melding, dag.beskrivelse, dag.tempo ? 'Tempo: ' + dag.tempo : '', dag.pulssone ? 'Pulssone: ' + dag.pulssone : '']
+  const ptMelding = /^TESTMODUS/.test(plan.pt_melding || '') ? '' : plan.pt_melding;
+  const melding = [ptMelding, dag.beskrivelse, dag.tempo ? 'Tempo: ' + dag.tempo : '', dag.pulssone ? 'Pulssone: ' + dag.pulssone : '']
     .filter(Boolean).join(' · ');
-  return { økt: { navn: dag.tittel || 'Treningsøkt', varighet_min: dag.minutter || 60, øvelser: ovelser, melding } };
+  const kondisjon = !(dag.ovelser || []).length;
+  return { økt: { navn: dag.tittel || 'Treningsøkt', varighet_min: dag.minutter || 60, øvelser: ovelser, melding, type: dag.type, kondisjon } };
 }
 
 async function hentPlan() {
@@ -1403,7 +1547,7 @@ async function _hentAiPlan() {
       const res = await fetch(BACKEND + endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(BILDE),
+        body: JSON.stringify(bildeForBackend()),
         signal: ctrl.signal,
       });
       clearTimeout(tid);
@@ -1412,7 +1556,8 @@ async function _hentAiPlan() {
       const okt = planTilOkt(data.plan);
       if (okt) {
         currentPlan = okt;
-        lsSave('ptc_plan_' + iDag(), currentPlan);
+        // Reserveplanen (uten AI) caches ikke, så AI-planen prøves igjen neste gang
+        if (!/uten AI/i.test(data.modell || '')) lsSave('ptc_plan_' + iDag(), currentPlan);
         visPlan(currentPlan);
         return;
       }
@@ -1533,8 +1678,19 @@ function visPlan(plan) {
   document.getElementById('start-okt-btn').style.display = 'flex';
 
   // Store current workout for logging
-  lsSave('ptc_aktiv_okt', okt);
+  settAktivOkt(okt);
   oppdaterStatOkter();
+}
+
+// Dagens økt gjøres klar for logging, men aldri over en pågående økt eller en som allerede er fullført i dag
+function settAktivOkt(okt) {
+  if (hentLoggHistorikk().some(h => h.dato === iDag())) return;
+  const pågår = Object.values(loggData).some(sett => sett.some(s => s.kg || s.reps));
+  if (pågår) return;
+  lsSave('ptc_aktiv_okt', okt);
+  loggData = {};
+  const c = document.getElementById('logg-okt-container');
+  if (c) c.innerHTML = '';
 }
 
 function oppdaterStatOkter() {
@@ -1681,7 +1837,9 @@ function oppdaterLoggVisning() {
         const n = ex.navn || ex.name;
         return loggData[n] && loggData[n].some(s => s.kg || s.reps);
       }).length;
-      fremgangEl.textContent = antallMedData > 0
+      fremgangEl.textContent = okt.kondisjon
+        ? `${okt.varighet_min || ''} min · trykk for å se økta`
+        : antallMedData > 0
         ? `${antallMedData} av ${okt.øvelser.length} øvelser startet · trykk for å fortsette`
         : `${okt.øvelser.length} øvelser · trykk for å starte`;
     }
@@ -1692,7 +1850,13 @@ function oppdaterLoggVisning() {
 
     if (container.innerHTML === '') {
       // Bygg exercise cards bare første gang (eller etter reset)
-    okt.øvelser.forEach((ex, ei) => {
+    if (okt.kondisjon) {
+      container.innerHTML = '<div class="card" style="margin-bottom:10px"><div class="card-body" style="display:flex;flex-direction:column;gap:8px">'
+        + (okt.melding ? `<div style="font-size:13px;color:var(--fg-muted);line-height:1.5">${esc(okt.melding)}</div>` : '')
+        + okt.øvelser.map(ex => `<div style="display:flex;justify-content:space-between;font-size:14px"><span>${esc(ex.navn)}</span><span style="color:var(--fg-muted)">${esc(ex.reps || '')}</span></div>`).join('')
+        + '<div style="font-size:12px;color:var(--fg-muted);margin-top:4px">Trykk «Fullfør» når du er ferdig, så regnes forbrenningen med i kaloribudsjettet.</div></div></div>';
+    }
+    (okt.kondisjon ? [] : okt.øvelser).forEach((ex, ei) => {
       const navn = ex.navn || ex.name || 'Øvelse ' + (ei+1);
       const antallSett = parseInt(ex.sett) || 3;
       const målReps = ex.reps || ex.tid || '';
@@ -1898,8 +2062,13 @@ function startNyOkt() {
 function fullforOkt() {
   const okt = hentAktivOkt();
   if (!okt) return;
+  const harSett = Object.values(loggData).some(sett => sett.some(s => s.kg && s.reps));
+  if (!okt.kondisjon && !harSett) { visTost('Logg minst ett sett før du fullfører'); return; }
+
+  const type = okt.type || 'styrke';
+  const minutter = okt.varighet_min || 45;
   const hist = hentLoggHistorikk();
-  hist.push({ dato: iDag(), navn: okt.navn || 'Økt', øvelser: okt.øvelser?.length || 0, logg: loggData });
+  hist.push({ dato: iDag(), navn: okt.navn || 'Økt', øvelser: okt.øvelser?.length || 0, type, minutter, logg: okt.kondisjon ? {} : loggData });
   lsSave('ptc_logg_hist', hist);
 
   // Also save to styrke_logg for backend
@@ -1910,6 +2079,13 @@ function fullforOkt() {
     });
   });
   lsSave('ptc_styrkelog', styrkelogg);
+
+  // Forbrenningen fra økta legges til kaloribudsjettet på mat-siden
+  const MET = { styrke: 5.0, lop: 8.5, sykkel: 7.0, gange: 3.5 };
+  const kcalForbrent = Math.round((MET[type] || 5.0) * hentVekt() * minutter / 60);
+  const aktiviteter = hentAktiviteter().filter(a => !a.fraOkt);
+  aktiviteter.push({ navn: type === 'styrke' ? 'Styrke' : (okt.navn || 'Økt'), emoji: type === 'lop' ? '🏃' : type === 'sykkel' ? '🚴' : type === 'gange' ? '🚶' : '🏋️', min: minutter, kcal: kcalForbrent, dato: iDag(), fraOkt: true });
+  lsSave('ptc_akt_' + iDag(), aktiviteter);
   syncDataFirestore();
 
   loggData = {};
@@ -1918,6 +2094,9 @@ function fullforOkt() {
   if (_c) _c.innerHTML = '';
   oppdaterStatOkter();
   oppdaterProfilVisning();
+  oppdaterAktivistetVisning();
+  oppdaterMatVisning();
+  visTost(`Økt lagret · ca. ${kcalForbrent} kcal lagt til dagens budsjett`);
 
   // Celebrate
   const btn = document.getElementById('fullfør-btn');
@@ -1955,9 +2134,12 @@ function oppdaterMatVisning() {
   document.getElementById('cal-arc').style.strokeDashoffset = circumference * (1 - pct);
   document.getElementById('cal-arc').style.stroke = igjen < 0 ? 'var(--danger)' : 'var(--accent)';
 
-  document.getElementById('macro-p').textContent = Math.round(totalP) + 'g';
-  document.getElementById('macro-k').textContent = Math.round(totalK) + 'g';
-  document.getElementById('macro-f').textContent = Math.round(totalF) + 'g';
+  const profilM = hentProfilFraLS();
+  const mm = makroMål(profilM);
+  document.getElementById('macro-p').textContent = Math.round(totalP) + '/' + mm.p + 'g';
+  document.getElementById('macro-k').textContent = Math.round(totalK) + '/' + mm.k + 'g';
+  document.getElementById('macro-f').textContent = Math.round(totalF) + '/' + mm.f + 'g';
+  oppdaterMatTips(totalP, mm.p, totalKcal, forbrentAkt, profilM);
 
   const liste = document.getElementById('mat-logg-liste');
   if (!matLogg.length) {
@@ -1967,14 +2149,158 @@ function oppdaterMatVisning() {
       `<div class="food-entry">
         <div class="food-icon-box">${e.emoji}</div>
         <div>
-          <div class="food-name">${e.navn}</div>
-          <div class="food-amount">${e.gram}g · P: ${Math.round(e.p)}g · K: ${Math.round(e.k)}g · F: ${Math.round(e.f)}g</div>
+          <div class="food-name">${esc(e.navn)}</div>
+          <div class="food-amount">${esc(e.mengde || (e.gram + 'g'))} · P: ${Math.round(e.p)}g · K: ${Math.round(e.k)}g · F: ${Math.round(e.f)}g</div>
         </div>
         <div class="food-kcal">${Math.round(e.kcal)}<span> kcal</span></div>
         <button onclick="slettMat(${i})" style="border:none;background:none;cursor:pointer;color:var(--fg-muted);font-size:18px;padding:4px 6px;">×</button>
       </div>`
     ).join('');
   }
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Kobler mat, trening og vektutvikling til en kort anbefaling
+function oppdaterMatTips(protein, proteinMål, kcal, forbrent, profil) {
+  const el = document.getElementById('mat-tips');
+  if (!el) return;
+  const hist = hentLoggHistorikk();
+  const trent = hist.some(h => h.dato === iDag());
+  const planlagt = currentPlan?.økt?.navn;
+  const justering = profil ? trendJustering(profil) : 0;
+  let tekst = '';
+  if (trent && protein < proteinMål * 0.8) {
+    tekst = `💪 Du har trent i dag. Ta inn ca. ${Math.round(proteinMål - protein)} g protein til for restitusjon.`;
+  } else if (!trent && planlagt && !currentPlan?.hvile && kcal < KCAL_MÅL * 0.25) {
+    tekst = `🏋️ Dagens økt er «${esc(planlagt)}». Spis karbohydrater og litt protein 1–2 timer før du trener.`;
+  } else if (justering !== 0) {
+    tekst = justering < 0
+      ? '📉 Vekten din beveger seg ikke ned som planlagt, så kaloriemålet er satt ned litt.'
+      : '📈 Kaloriemålet er økt litt for at vekten skal gå i riktig retning.';
+  }
+  if (tekst) { el.innerHTML = tekst; el.style.display = 'block'; } else { el.style.display = 'none'; }
+}
+
+// ── Måltidsbilde med AI ─────────────────────────────────
+let fotoResultat = null;
+let fotoSkala = 1;
+
+function openFoto() {
+  vekkeServer();
+  const inp = document.getElementById('foto-input');
+  inp.value = '';
+  inp.click();
+}
+
+function lukkFoto() {
+  document.getElementById('foto-modal').classList.remove('open');
+}
+
+function lastBilde(file, maks = 1024) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const skala = Math.min(1, maks / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * skala);
+      c.height = Math.round(img.height * skala);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82).split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bilde')); };
+    img.src = url;
+  });
+}
+
+async function analyserMatbilde(input) {
+  const fil = input.files?.[0];
+  if (!fil) return;
+  const innhold = document.getElementById('foto-innhold');
+  document.getElementById('foto-modal').classList.add('open');
+  innhold.innerHTML = '<div style="text-align:center;padding:28px 8px;color:var(--fg-muted);font-size:14px"><div class="spinner" style="margin:0 auto 14px"></div>Analyserer måltidet…<br><span style="font-size:12px">Første gang kan det ta opptil 30 sek mens serveren våkner.</span></div>';
+  try {
+    const base64 = await lastBilde(fil);
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 90000);
+    const res = await fetch(BACKEND + '/mat/analyser', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bilde: base64, media_type: 'image/jpeg' }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(tid);
+    if (!res.ok) throw new Error('server');
+    const data = await res.json();
+    if (!Array.isArray(data.matvarer) || !data.matvarer.length) {
+      innhold.innerHTML = '<div style="padding:20px 4px;text-align:center;color:var(--fg-muted);font-size:14px">Fant ingen mat på bildet. Prøv et nærmere bilde med godt lys.</div><button class="btn btn-secondary btn-full" onclick="lukkFoto()">Lukk</button>';
+      return;
+    }
+    fotoResultat = data;
+    fotoSkala = 1;
+    visFotoResultat();
+  } catch {
+    innhold.innerHTML = '<div style="padding:20px 4px;text-align:center;color:var(--fg-muted);font-size:14px">Kunne ikke analysere bildet akkurat nå (AI-tjenesten svarte ikke). Prøv igjen om litt, eller søk opp maten manuelt.</div><div style="display:flex;gap:10px"><button class="btn btn-secondary" style="flex:1" onclick="lukkFoto()">Lukk</button><button class="btn btn-primary" style="flex:1" onclick="lukkFoto();openFoto()">Prøv igjen</button></div>';
+  }
+}
+
+function settFotoSkala(s) { fotoSkala = s; visFotoResultat(); }
+
+function visFotoResultat() {
+  const d = fotoResultat;
+  const s = fotoSkala;
+  const rader = d.matvarer.map((m, i) => `
+    <label style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">
+      <input type="checkbox" id="foto-valg-${i}" checked onchange="oppdaterFotoSum()" style="width:20px;height:20px;flex-shrink:0">
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:600;font-size:14px">${esc(m.navn)}</div>
+        <div style="font-size:12px;color:var(--fg-muted)">${esc(m.mengde)} · P ${Math.round(m.protein_g * s)}g · K ${Math.round(m.karb_g * s)}g · F ${Math.round(m.fett_g * s)}g</div>
+      </div>
+      <div style="font-weight:800;font-size:14px;white-space:nowrap">${Math.round(m.kcal * s)} kcal</div>
+    </label>`).join('');
+  const chip = (v, t) => `<button class="onb-chip${s === v ? ' selected' : ''}" style="flex:1" onclick="settFotoSkala(${v})">${t}</button>`;
+  document.getElementById('foto-innhold').innerHTML = `
+    <div style="font-size:13px;color:var(--fg-muted);margin-bottom:6px">${esc(d.kommentar || '')}</div>
+    <div style="display:flex;gap:8px;margin:10px 0">
+      ${chip(0.5, 'Halv porsjon')}${chip(1, 'Som på bildet')}${chip(1.5, 'Større')}
+    </div>
+    <div>${rader}</div>
+    <div id="foto-sum" style="margin:12px 0;font-weight:800;font-size:15px"></div>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-secondary" style="flex:1" onclick="lukkFoto()">Avbryt</button>
+      <button class="btn btn-primary" style="flex:2" onclick="leggTilFraFoto()">Legg til</button>
+    </div>`;
+  oppdaterFotoSum();
+}
+
+function valgteFotoVarer() {
+  return fotoResultat.matvarer.filter((_, i) => document.getElementById('foto-valg-' + i)?.checked);
+}
+
+function oppdaterFotoSum() {
+  const v = valgteFotoVarer();
+  const kcal = Math.round(v.reduce((a, m) => a + m.kcal, 0) * fotoSkala);
+  const p = Math.round(v.reduce((a, m) => a + m.protein_g, 0) * fotoSkala);
+  const el = document.getElementById('foto-sum');
+  if (el) el.textContent = `Totalt: ${kcal} kcal · ${p} g protein`;
+}
+
+function leggTilFraFoto() {
+  const v = valgteFotoVarer();
+  if (!v.length) { visTost('Velg minst én matvare'); return; }
+  const s = fotoSkala;
+  v.forEach(m => matLogg.push({
+    navn: m.navn, emoji: '🍽️', gram: null, mengde: m.mengde,
+    kcal: m.kcal * s, p: m.protein_g * s, k: m.karb_g * s, f: m.fett_g * s, kilde: 'bilde',
+  }));
+  lsSave('ptc_mat_' + iDag(), matLogg);
+  lukkFoto();
+  oppdaterMatVisning();
+  visTost(v.length + (v.length === 1 ? ' matvare lagt til' : ' matvarer lagt til'));
 }
 
 function slettMat(i) {
@@ -2328,6 +2654,7 @@ function åpneProfilEditor() {
   document.getElementById('ed-tid').value = p.tid || 60;
   document.getElementById('ed-skader').value = p.skader || '';
   document.getElementById('ed-ekstra').value = p.ekstra_info || '';
+  document.getElementById('ed-malvekt').value = p.malvekt || '';
 
   // Oppdater valg-UI
   edOppdaterUI();
@@ -2339,6 +2666,8 @@ function lukkProfilEditor() {
 }
 
 function edOppdaterUI() {
+  const mvWrap = document.getElementById('ed-malvekt-wrap');
+  if (mvWrap) mvWrap.style.display = edData.mal.includes('vekttap') ? 'block' : 'none';
   ['mann','kvinne','annet'].forEach(x =>
     document.getElementById('ed-chip-'+x)?.classList.toggle('selected', x === edData.kjonn));
   ['muskler','kondis','vekttap','helse'].forEach(x => {
@@ -2396,6 +2725,7 @@ function lagreProfilEndring() {
     hoyde: parseInt(document.getElementById('ed-hoyde').value) || gammel.hoyde,
     kjonn: edData.kjonn,
     mal: edData.mal,
+    malvekt: edData.mal.includes('vekttap') ? (parseFloat(document.getElementById('ed-malvekt').value) || null) : null,
     utstyr: edData.utstyr,
     treningspreferanser: edData.treningspreferanser,
     niva: edData.niva,
@@ -2417,9 +2747,12 @@ function lagreProfilEndring() {
 
   // Slett cachet AI-plan så ny genereres med oppdatert profil
   lsSave('ptc_plan_' + iDag(), null);
+  currentPlan = null;
 
   lukkProfilEditor();
   oppdaterProfilVisning();
+  oppdaterMatVisning();
+  hentPlan();
   visTost('Profil oppdatert ✓');
 }
 function lagreVekt() {
@@ -2428,6 +2761,8 @@ function lagreVekt() {
   lsSave('ptc_vekt', ny);
   BILDE.bruker.vekt_kg = ny;
   loggVektDag(ny);
+  const prof = hentProfilFraLS();
+  if (prof) { _brukProfilPåBILDE(prof); oppdaterMatVisning(); }
   lukkVektModal();
   oppdaterProfilVisning();
   syncDataFirestore();
@@ -2567,7 +2902,7 @@ async function sendChatMelding() {
     const res = await fetch(BACKEND + '/chat/prat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ meldinger: chatHistorikk, bilde: BILDE }),
+      body: JSON.stringify({ meldinger: chatHistorikk, bilde: bildeForBackend() }),
     });
     if (!res.ok) throw new Error();
     const data = await res.json();
@@ -2576,7 +2911,8 @@ async function sendChatMelding() {
     chatHistorikk.push({ role: 'assistant', content: data.svar });
     // Oppdater BILDE hvis dagsform ble oppdaget
     if (data.bilde && data.dagsform !== 'ingen') {
-      Object.assign(BILDE, data.bilde);
+      if (data.bilde.innsjekk_i_dag !== undefined) BILDE.innsjekk_i_dag = data.bilde.innsjekk_i_dag;
+      if (data.bilde.sykdom) BILDE.sykdom = data.bilde.sykdom;
       visTost('Dagsform oppdatert: ' + data.dagsform);
     }
   } catch {
@@ -2600,14 +2936,15 @@ function visOnboarding() {
 }
 
 function onbGåTilSteg(n) {
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 7; i++) {
     const steg = document.getElementById('onb-steg-' + i);
     if (steg) steg.style.display = i === n ? 'block' : 'none';
     const dot = document.getElementById('onb-dot-' + i);
     if (dot) dot.classList.toggle('active', i <= n);
   }
   document.getElementById('onb-tilbake').style.display = n === 1 ? 'none' : '';
-  document.getElementById('onb-neste').textContent = n === 6 ? 'Start appen 🚀' : 'Neste →';
+  document.getElementById('onb-neste').textContent = n === 7 ? 'Start appen 🚀' : n === 6 ? 'Se opplegget mitt →' : 'Neste →';
+  if (n === 7) visOnbOppsummering();
   onbSteg = n;
 }
 
@@ -2627,6 +2964,8 @@ function toggleMal(m) {
     el?.classList.toggle('selected', sel);
     if (hake) hake.style.opacity = sel ? '1' : '0';
   });
+  const mv = document.getElementById('onb-malvekt-wrap');
+  if (mv) mv.style.display = onbData.mal.includes('vekttap') ? 'block' : 'none';
 }
 
 function toggleUtstyr(u) {
@@ -2679,6 +3018,13 @@ function onbNeste() {
     onbData.alder = alder; onbData.vekt = vekt; onbData.hoyde = hoyde;
   } else if (onbSteg === 3) {
     if (onbData.mal.length === 0) { visTost('Velg minst ett mål'); return; }
+    const mv = parseFloat(document.getElementById('onb-malvekt').value);
+    if (onbData.mal.includes('vekttap') && mv) {
+      if (mv >= onbData.vekt) { visTost('Målvekten må være lavere enn vekten din nå'); return; }
+      onbData.malvekt = mv;
+    } else {
+      onbData.malvekt = null;
+    }
   } else if (onbSteg === 4) {
     if (onbData.utstyr.length === 0) { visTost('Velg minst ett alternativ'); return; }
   } else if (onbSteg === 5) {
@@ -2687,10 +3033,45 @@ function onbNeste() {
     if (!onbData.niva) { visTost('Velg treningsnivå'); return; }
     onbData.skader = document.getElementById('onb-skader').value.trim();
     onbData.ekstra_info = document.getElementById('onb-ekstra').value.trim();
+  } else if (onbSteg === 7) {
     onbFullfor();
     return;
   }
   onbGåTilSteg(onbSteg + 1);
+}
+
+function visOnbOppsummering() {
+  const p = { ...onbData, dager: onbData.dager || 4 };
+  const kcal = beregnKcalMålFra(p);
+  const vekt = p.vekt;
+  const perKg = p.mal.includes('muskler') || p.mal.includes('vekttap') ? 2.0 : 1.5;
+  const protein = Math.round(vekt * perKg);
+  const malNavn = { muskler: 'Bygge muskler', kondis: 'Bedre kondis', vekttap: 'Gå ned i vekt', helse: 'Generell helse' };
+  const rader = [
+    ['🎯', 'Mål', p.mal.map(m => malNavn[m]).join(' + ')],
+    ['🏋️', 'Trening', `${p.dager} økter i uka, ca. ${p.tid} min`],
+    ['🔥', 'Kaloribudsjett', `ca. ${kcal} kcal om dagen, pluss det du forbrenner på trening`],
+    ['🥩', 'Protein', `ca. ${protein} g om dagen`],
+  ];
+  if (p.malvekt) {
+    const uker = Math.max(1, Math.round((vekt - p.malvekt) / 0.5));
+    rader.push(['⚖️', 'Målvekt', `${p.malvekt} kg. Med ca. 0,5 kg i uka tar det rundt ${uker} uker.`]);
+  }
+  rader.push(['🔄', 'Tilpasser seg', 'Planen bruker treningsloggen din, og kaloribudsjettet justeres hvis vekten ikke beveger seg som planlagt.']);
+  document.getElementById('onb-oppsummering').innerHTML = rader.map(([ikon, tittel, tekst]) =>
+    `<div style="display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--surface2);border:1px solid var(--border)">
+      <span style="font-size:20px">${ikon}</span>
+      <div><div style="font-weight:700;font-size:14px">${tittel}</div><div style="font-size:13px;color:var(--fg-muted);line-height:1.45">${esc(tekst)}</div></div>
+    </div>`).join('');
+}
+
+function beregnKcalMålFra(p) {
+  const bmr = p.kjonn === 'kvinne'
+    ? 10 * p.vekt + 6.25 * p.hoyde - 5 * p.alder - 161
+    : 10 * p.vekt + 6.25 * p.hoyde - 5 * p.alder + 5;
+  const faktor = p.dager <= 2 ? 1.375 : p.dager <= 4 ? 1.55 : 1.725;
+  const tdee = Math.round(bmr * faktor);
+  return p.mal.includes('vekttap') ? tdee - 400 : p.mal.includes('muskler') ? tdee + 200 : tdee;
 }
 
 function onbTilbake() {
@@ -2702,6 +3083,7 @@ function onbFullfor() {
     navn: onbData.navn,
     alder: onbData.alder, vekt: onbData.vekt, hoyde: onbData.hoyde,
     kjonn: onbData.kjonn,
+    malvekt: onbData.malvekt || null,
     mal: onbData.mal,         // array, e.g. ['muskler','kondis']
     utstyr: onbData.utstyr,   // array, e.g. ['treningssenter']
     tid: onbData.tid,         // minutes per session
@@ -2769,7 +3151,8 @@ function _brukProfilPåBILDE(profil) {
   if (profil.utstyr) BILDE.bruker.utstyr = ['kroppsvekt', ...profil.utstyr.filter(x => x !== 'kroppsvekt')];
   // mal: oversett første valgte mål til backend-format, send alle som mal_alle
   const malArr = Array.isArray(profil.mal) ? profil.mal : [profil.mal].filter(Boolean);
-  BILDE.bruker.mal = MAL_MAP[malArr[0]] || malArr[0] || BILDE.bruker.mal;
+  BILDE.bruker.mal = (malArr.includes('vekttap') && profil.malvekt) ? 'ned_i_vekt' : (MAL_MAP[malArr[0]] || malArr[0] || BILDE.bruker.mal);
+  BILDE.bruker.malvekt_kg = malArr.includes('vekttap') && profil.malvekt ? profil.malvekt : null;
   BILDE.bruker.mal_alle = malArr.map(m => MAL_MAP[m] || m);
   if (profil.skader) BILDE.bruker.skader = profil.skader;
   if (profil.ekstra_info) BILDE.bruker.ekstra_info = profil.ekstra_info;
