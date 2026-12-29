@@ -754,7 +754,7 @@ body {
       <div class="header-sub" id="logg-sub">Denne uka</div>
     </div>
     <div style="display:flex;gap:8px">
-      <button class="btn btn-secondary btn-sm" onclick="openAddAktivitet()">+ Aktivitet</button>
+      <button class="btn btn-secondary btn-sm" id="start-ny-okt-btn" onclick="startNyOkt()">🏋️ Start økt</button>
       <button class="btn btn-secondary btn-sm" id="avbryt-btn" onclick="avbrytOkt()" style="display:none">Avbryt</button>
       <button class="btn btn-primary btn-sm" id="fullfør-btn" onclick="fullforOkt()" style="display:none">Fullfør ✓</button>
     </div>
@@ -1122,6 +1122,11 @@ body {
 <div class="amount-modal" id="mat-modal" onclick="e => e.target===this && closeAddFood()">
   <div class="amount-sheet" onclick="event.stopPropagation()">
     <div class="amount-title" id="modal-food-name">Mat</div>
+    <!-- Manuell strekkodeinput (vises kun etter mislykket kameraskann) -->
+    <div id="skann-manuell-wrap" style="display:none;gap:8px;margin-bottom:10px;align-items:center">
+      <input type="number" id="skann-manuell-input" class="food-search" placeholder="Skriv strekkode (EAN/UPC)…" inputmode="numeric" style="flex:1" onkeydown="if(event.key==='Enter')slåOppKodeManuell()">
+      <button class="btn btn-primary btn-sm" onclick="slåOppKodeManuell()">Søk</button>
+    </div>
     <div class="food-search-wrap" style="padding:0;background:none">
       <input class="food-search" id="food-search-input" placeholder="Søk matvare (f.eks. kylling, egg, ris…)" oninput="searchFood(this.value)" autocomplete="off">
     </div>
@@ -1362,35 +1367,39 @@ function vekkeServer() {
 }
 
 async function hentPlan() {
-  if (currentPlan) {
-    visPlan(currentPlan);
-    return;
-  }
+  if (currentPlan) { visPlan(currentPlan); return; }
   const cached = ls('ptc_plan_' + iDag(), null);
   if (cached) { currentPlan = cached; visPlan(currentPlan); return; }
 
-  const loading = document.getElementById('plan-loading');
-  if (loading) loading.innerHTML = '<div style="color:var(--fg-muted);font-size:13px;text-align:center;padding:16px">Lager plan med AI… (kan ta opptil 30 sek første gang) ⏳</div>';
+  // Vis lokal plan umiddelbart så appen er brukbar med én gang
+  visPlan(null);
 
-  // Forsøk AI-plan, fall tilbake til regelbasert ved feil
+  // Hent AI-plan i bakgrunnen og oppgrader når den er klar
+  _hentAiPlan();
+}
+
+async function _hentAiPlan() {
   for (const endpoint of ['/plan', '/plan/uten-ai']) {
     try {
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 70000);
       const res = await fetch(BACKEND + endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(BILDE),
+        signal: ctrl.signal,
       });
+      clearTimeout(tid);
       if (!res.ok) continue;
       const data = await res.json();
-      currentPlan = data.plan;
-      lsSave('ptc_plan_' + iDag(), currentPlan);
-      visPlan(currentPlan);
-      return;
-    } catch { /* prøv neste */ }
+      if (data.plan?.økt) {
+        currentPlan = data.plan;
+        lsSave('ptc_plan_' + iDag(), currentPlan);
+        visPlan(currentPlan);
+        return;
+      }
+    } catch { /* prøv neste endpoint */ }
   }
-  if (loading) loading.innerHTML =
-    '<div style="color:var(--fg-muted);font-size:13px;text-align:center;padding:16px">Kunne ikke hente plan. Prøv igjen.</div>' +
-    '<button class="btn btn-secondary btn-sm" onclick="hentPlan()" style="margin:0 auto;display:block">Prøv igjen</button>';
 }
 
 const LOKAL_UKESPLAN = {
@@ -1616,16 +1625,19 @@ function oppdaterLoggVisning() {
   const loggSub = document.getElementById('logg-sub');
 
   const avbrytBtn = document.getElementById('avbryt-btn');
+  const startNyBtn = document.getElementById('start-ny-okt-btn');
   if (!okt || !okt.øvelser?.length) {
     aktivSeksjon.style.display = 'none';
     fullforBtn.style.display = 'none';
     avbrytBtn.style.display = 'none';
     avbrytBtn.textContent = 'Avbryt';
     avbrytBtn.style.color = '';
+    if (startNyBtn) startNyBtn.style.display = '';
     loggSub.textContent = 'Denne uka';
   } else {
     aktivSeksjon.style.display = 'flex';
     avbrytBtn.style.display = '';
+    if (startNyBtn) startNyBtn.style.display = 'none';
     loggSub.textContent = 'Denne uka';
 
     // Oppdater banner-tekst
@@ -1830,6 +1842,27 @@ function avbrytOkt() {
   visTost('Økt avbrutt');
 }
 
+function startNyOkt() {
+  // Bruk AI-plan om tilgjengelig, ellers dagens plan fra LOKAL_UKESPLAN
+  const aiOkt = currentPlan?.økt;
+  const dag = new Date().getDay();
+  const lokalOkt = LOKAL_UKESPLAN[dag];
+  const okt = aiOkt || lokalOkt || Object.values(LOKAL_UKESPLAN)[0];
+  if (!okt) { visTost('Ingen økt funnet for i dag'); return; }
+  loggData = {};
+  const c = document.getElementById('logg-okt-container');
+  if (c) c.innerHTML = '';
+  lsSave('ptc_aktiv_okt', okt);
+  oppdaterLoggVisning();
+  // Åpne treningsbannet
+  const container = document.getElementById('logg-okt-container');
+  if (container) container.style.display = 'block';
+  const pil = document.getElementById('logg-okt-pil');
+  if (pil) pil.style.transform = 'rotate(90deg)';
+  document.getElementById('fullfør-btn').style.display = '';
+  visTost('Økt startet: ' + okt.navn);
+}
+
 function fullforOkt() {
   const okt = hentAktivOkt();
   if (!okt) return;
@@ -1931,6 +1964,7 @@ function openAddFood() {
 
 function closeAddFood() {
   document.getElementById('mat-modal').classList.remove('open');
+  document.getElementById('skann-manuell-wrap').style.display = 'none';
 }
 
 let _søkTimer = null;
@@ -2026,17 +2060,22 @@ async function behandleSkannBilde(input) {
     const img = await createImageBitmap(input.files[0]);
     const detektor = new BarcodeDetector({ formats: ['ean_13','ean_8','upc_a','upc_e','code_128','qr_code'] });
     const koder = await detektor.detect(img);
-    if (!koder.length) { visTost('Ingen strekkode funnet — prøv igjen'); return; }
+    if (!koder.length) throw new Error('ingen kode');
     await slåOppStrekkode(koder[0].rawValue);
-  } catch (e) {
-    if (e.message === 'ikke støttet') {
-      // Fallback: be om manuell kode
-      const kode = prompt('Skriv inn strekkode (EAN/UPC):');
-      if (kode) await slåOppStrekkode(kode.trim());
-    } else {
-      visTost('Kunne ikke lese strekkode');
-    }
+  } catch {
+    // Fallback: vis manuelt strekkodeinput i mat-modal
+    openAddFood();
+    document.getElementById('skann-manuell-wrap').style.display = 'flex';
+    document.getElementById('skann-manuell-input').focus();
+    visTost('Skriv inn strekkode manuelt');
   }
+}
+
+async function slåOppKodeManuell() {
+  const kode = document.getElementById('skann-manuell-input').value.trim();
+  if (!kode) return;
+  document.getElementById('skann-manuell-wrap').style.display = 'none';
+  await slåOppStrekkode(kode);
 }
 
 async function slåOppStrekkode(kode) {
