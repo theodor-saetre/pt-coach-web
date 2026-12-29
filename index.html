@@ -1244,6 +1244,9 @@ let fbUser = null;
 fbAuth.onAuthStateChanged(async user => {
   if (user) {
     fbUser = user;
+    const forrigeUid = localStorage.getItem('ptc_uid');
+    if (forrigeUid && forrigeUid !== user.uid) nullstillLokalData();
+    localStorage.setItem('ptc_uid', user.uid);
     await lastDataFraFirestore(user.uid);
     visApp();
   } else {
@@ -2298,6 +2301,7 @@ function leggTilFraFoto() {
     kcal: m.kcal * s, p: m.protein_g * s, k: m.karb_g * s, f: m.fett_g * s, kilde: 'bilde',
   }));
   lsSave('ptc_mat_' + iDag(), matLogg);
+  syncDataFirestore();
   lukkFoto();
   oppdaterMatVisning();
   visTost(v.length + (v.length === 1 ? ' matvare lagt til' : ' matvarer lagt til'));
@@ -2306,6 +2310,7 @@ function leggTilFraFoto() {
 function slettMat(i) {
   matLogg.splice(i, 1);
   lsSave('ptc_mat_' + iDag(), matLogg);
+  syncDataFirestore();
   oppdaterMatVisning();
 }
 
@@ -2485,6 +2490,7 @@ function addFoodEntry() {
     f: valgtMatvare.f * g / 100,
   });
   lsSave('ptc_mat_' + iDag(), matLogg);
+  syncDataFirestore();
   closeAddFood();
   oppdaterMatVisning();
 }
@@ -2552,6 +2558,7 @@ function addAktivitet() {
   const liste = hentAktiviteter();
   liste.push({ navn: valgtAktivitet.n, emoji: valgtAktivitet.e, min, kcal, dato: iDag() });
   lsSave('ptc_akt_' + iDag(), liste);
+  syncDataFirestore();
   closeAddAktivitet();
   oppdaterAktivistetVisning();
   oppdaterMatVisning();
@@ -2561,6 +2568,7 @@ function slettAktivitet(i) {
   const liste = hentAktiviteter();
   liste.splice(i, 1);
   lsSave('ptc_akt_' + iDag(), liste);
+  syncDataFirestore();
   oppdaterAktivistetVisning();
   oppdaterMatVisning();
 }
@@ -2814,12 +2822,21 @@ function visAuthFeil(tekst) {
   el.textContent = tekst; el.style.display = 'block';
 }
 
+function nullstillLokalData() {
+  Object.keys(localStorage).filter(k => k.startsWith('ptc_') && k !== 'ptc_theme')
+    .forEach(k => localStorage.removeItem(k));
+}
+
 async function loggUt() {
   await fbAuth.signOut();
-  visTost('Logget ut');
+  nullstillLokalData();
+  location.reload();
 }
 
 function visApp() {
+  matLogg = hentMatlogg();
+  currentPlan = ls('ptc_plan_' + iDag(), null);
+  loggData = {};
   document.getElementById('auth-screen').style.display = 'none';
   document.getElementById('app-shell').style.display = '';
   vekkeServer();
@@ -2840,11 +2857,19 @@ async function lastDataFraFirestore(uid) {
       if (d.vekt) lsSave('ptc_vekt', d.vekt);
     }
     const dataRef = fbDb.collection('users').doc(uid).collection('data');
-    const [loggDoc, styrkeDoc, vektDoc] = await Promise.all([
+    const [loggDoc, styrkeDoc, vektDoc, dagDoc] = await Promise.all([
       dataRef.doc('logg_hist').get(),
       dataRef.doc('styrke_logg').get(),
       dataRef.doc('vekt_logg').get(),
+      dataRef.doc('dagslogg').get(),
     ]);
+    if (dagDoc.exists) {
+      const dager = dagDoc.data().dager || {};
+      Object.entries(dager).forEach(([dato, d]) => {
+        lsSave('ptc_mat_' + dato, d.mat || []);
+        lsSave('ptc_akt_' + dato, d.akt || []);
+      });
+    }
     if (loggDoc.exists) lsSave('ptc_logg_hist', loggDoc.data().entries || []);
     if (styrkeDoc.exists) lsSave('ptc_styrkelog', styrkeDoc.data().entries || []);
     if (vektDoc.exists) lsSave('ptc_vekt_logg', vektDoc.data().entries || []);
@@ -2859,8 +2884,16 @@ async function lagreProfilFirestore(profil) {
 async function syncDataFirestore() {
   if (!fbUser) return;
   const ref = fbDb.collection('users').doc(fbUser.uid).collection('data');
+  const dager = {};
+  for (let i = 0; i < 14; i++) {
+    const dato = datoMinus(i);
+    const mat = ls('ptc_mat_' + dato, []);
+    const akt = ls('ptc_akt_' + dato, []);
+    if (mat.length || akt.length) dager[dato] = { mat, akt };
+  }
   try {
     await Promise.all([
+      ref.doc('dagslogg').set({ dager }),
       ref.doc('logg_hist').set({ entries: hentLoggHistorikk() }),
       ref.doc('styrke_logg').set({ entries: hentStyrkelog() }),
       ref.doc('vekt_logg').set({ entries: ls('ptc_vekt_logg', []) }),
